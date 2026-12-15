@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talent Market Scout</title>
+<style>
+  :root{--bg:#0b0f14;--panel:#121923;--line:#223042;--tx:#dbe6f2;--mut:#8aa0b6;--acc:#3ddc97;--warn:#f5b84a;--bad:#ff6b6b;--blue:#5aa9ff}
+  @media (prefers-color-scheme: light){:root{--bg:#f4f7fa;--panel:#fff;--line:#d5dee8;--tx:#16222f;--mut:#5d7186;--acc:#0a9d63;--warn:#b7791f;--bad:#c53030;--blue:#1d6fd6}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+  main{max-width:860px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:20px;margin:0 0 2px;letter-spacing:.02em} h1 span{color:var(--acc)}
+  .sub{color:var(--mut);margin:0 0 20px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+  .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:var(--mut);margin:0 0 10px;font-weight:600}
+  label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+  input,textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:7px;padding:9px 10px;font:inherit}
+  input:focus,textarea:focus{outline:2px solid var(--acc);outline-offset:0}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px} @media(max-width:560px){.row{grid-template-columns:1fr}}
+  .chk{display:flex;gap:8px;align-items:center;margin-top:12px;color:var(--mut);font-size:13px} .chk input{width:auto}
+  button{margin-top:14px;background:var(--acc);color:#04110b;border:0;border-radius:7px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+  button.ghost{background:transparent;color:var(--tx);border:1px solid var(--line);margin-left:8px}
+  button:disabled{opacity:.5;cursor:wait}
+  .badge{display:inline-block;font-size:11px;font-weight:700;border-radius:5px;padding:1px 7px;margin-right:8px;border:1px solid currentColor}
+  .High,.Favourable{color:var(--acc)} .Medium,.Competitive{color:var(--warn)} .Low,.Hard{color:var(--bad)}
+  ul{margin:0;padding-left:18px} li{margin:6px 0} .n{color:var(--mut);font-size:12px}
+  .stat{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .stat div{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
+  .stat b{display:block;font-size:12px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+  .pill{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:2px 10px;margin:2px 4px 2px 0;font-size:13px}
+  pre{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:10px;overflow:auto;font-size:12px}
+  .err{border-color:var(--bad);color:var(--bad)}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:8px}
+  @keyframes s{to{transform:rotate(360deg)}}
+  details summary{cursor:pointer;color:var(--mut)}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Talent <span>Market</span> Scout</h1>
+  <p class="sub">Live job-posting evidence for a role and location. Numbers are computed from the postings; the AI writes the wording.</p>
+
+  <section class="card" id="form">
+    <h2>Hiring request</h2>
+    <div class="row">
+      <div><label for="role">Role</label><input id="role" placeholder="Data Analyst"></div>
+      <div><label for="loc">Location</label><input id="loc" placeholder="Bangalore"></div>
+    </div>
+    <label for="sen">Seniority (optional)</label><input id="sen" placeholder="Mid-level">
+    <label class="chk"><input type="checkbox" id="appr"> Let me review the search plan before fetching</label>
+    <button id="go">Run analysis</button>
+  </section>
+
+  <section class="card hide" id="ask"><h2>A few questions first</h2><div id="qs"></div>
+    <button id="send">Continue</button></section>
+
+  <section class="card hide" id="plan"><h2>Proposed search plan</h2>
+    <p class="n">Edit the JSON if you want to change titles, location, country or date range.</p>
+    <textarea id="planjson" rows="9" spellcheck="false"></textarea>
+    <button id="approve">Approve and fetch</button></section>
+
+  <section class="card hide" id="busy"><span class="spin"></span><span id="busytxt">Working…</span></section>
+  <section class="card err hide" id="err"></section>
+  <div id="out"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let tid = null;
+const show = (...ids) => ["ask","plan","busy","err"].forEach(i => $(i).classList.toggle("hide", !ids.includes(i)));
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+async function call(path, body, msg) {
+  show("busy"); $("busytxt").textContent = msg; $("go").disabled = true;
+  try {
+    const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    const d = await r.json();
+    if (!r.ok || d.status === "error") throw new Error(d.error || ("HTTP " + r.status));
+    tid = d.thread_id; handle(d);
+  } catch (e) { $("err").textContent = "Something went wrong: " + e.message; show("err"); }
+  finally { $("go").disabled = false; }
+}
+
+function handle(d) {
+  if (d.status === "question") {
+    const box = $("qs"); box.replaceChildren();
+    d.questions.forEach((q, i) => { box.append(el("label", null, q)); const inp = el("input"); inp.dataset.i = i; box.append(inp); });
+    show("ask"); box.querySelector("input")?.focus();
+  } else if (d.status === "plan") {
+    $("planjson").value = JSON.stringify(d.plan, null, 2); show("plan");
+  } else { show(); render(d.brief); }
+}
+
+function render(b) {
+  const out = $("out"); out.replaceChildren();
+  const card = (title) => { const c = el("section", "card"); c.append(el("h2", null, title)); out.append(c); return c; };
+
+  const s = card(`Brief: ${b.role}, ${b.location}`);
+  s.append(el("p", null, b.summary));
+
+  const o = b.hiring_outlook, cls = o.rating.split(" ")[0];
+  const stat = el("div", "stat");
+  const mk = (k, v, c) => { const d = el("div"); d.append(el("b", null, k)); const x = el("span", c, v); d.append(x); return d; };
+  stat.append(mk("Hiring outlook", o.rating, cls), mk("Suggested title", b.recommendations.job_title),
+              mk("Postings analysed", String(b.run_notes.postings_analysed)));
+  s.append(stat); s.append(el("p", "n", o.reason));
+
+  const i = card("Insights");
+  const ul = el("ul");
+  b.insights.forEach(x => { const li = el("li"); li.append(el("span", "badge " + x.confidence, x.confidence), document.createTextNode(x.text + " "), el("span", "n", `(n=${x.postings_behind})`)); ul.append(li); });
+  i.append(ul);
+
+  const r = card("Recommendations");
+  const p1 = el("p"); p1.append(el("b", null, "Salary band: "), document.createTextNode(b.recommendations.salary_band || "Not enough disclosed pay data")); r.append(p1);
+  const p2 = el("p"); p2.append(el("b", null, "Lead the JD with: "));
+  (b.recommendations.lead_skills.length ? b.recommendations.lead_skills : ["n/a"]).forEach(k => p2.append(el("span", "pill", k)));
+  r.append(p2);
+
+  const n = card("Run notes"); const nl = el("ul");
+  b.run_notes.questions_and_answers.forEach(q => nl.append(el("li", null, `Asked: ${q.question} → ${q.answer}`)));
+  [`Fetched ${b.run_notes.postings_fetched} raw, analysed ${b.run_notes.postings_analysed} unique relevant postings`,
+   `Broadening retries: ${b.run_notes.retries_used}`, ...b.run_notes.assumptions].forEach(t => nl.append(el("li", null, t)));
+  n.append(nl);
+
+  const raw = el("details"); raw.append(el("summary", null, "Raw JSON")); const pre = el("pre", null, JSON.stringify(b, null, 2)); raw.append(pre); n.append(raw);
+  out.scrollIntoView({behavior:"smooth"});
+}
+
+$("go").onclick = () => {
+  $("out").replaceChildren();
+  call("/api/run", {role:$("role").value, location:$("loc").value, seniority:$("sen").value, approve_plan:$("appr").checked}, "Checking your request…");
+};
+$("send").onclick = () => call("/api/resume", {thread_id:tid, answers:[...document.querySelectorAll("#qs input")].map(i => i.value)}, "Fetching and analysing postings… this can take a minute");
+$("approve").onclick = () => {
+  let edits = null;
+  try { edits = JSON.parse($("planjson").value); } catch { $("err").textContent = "The plan JSON is not valid."; return show("plan", "err"); }
+  call("/api/resume", {thread_id:tid, edits}, "Fetching and analysing postings… this can take a minute");
+};
+["role","loc","sen"].forEach(id => $(id).addEventListener("keydown", e => { if (e.key === "Enter") $("go").click(); }));
+</script>
+</body>
+</html>
